@@ -13,10 +13,13 @@ import os
 import uuid
 from datetime import datetime, timezone
 import json
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
 import requests
 from pydantic import BaseModel
+
+if TYPE_CHECKING:
+    from langchain_core.language_models import BaseChatModel
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +95,56 @@ class RephrasyService:
             logger.error("Rephrasy request failed", extra=extra)
         self._write_jsonl_log(log_record)
 
+    def _is_valid_language(
+        self, text: str, llm: Optional["BaseChatModel"] = None
+    ) -> bool:
+        """
+        Check if the text is in the target language (English) using LLM.
+        If no LLM is provided or text is very short, assumes valid.
+        """
+        if not text or len(text.strip()) < 10:
+            return True
+
+        if not llm:
+            # Fallback to loose heuristic if no LLM: check for high ratio of CJK characters
+            # or just assume True if we can't check
+            cjk_count = 0
+            for char in text:
+                if "\u4e00" <= char <= "\u9fff":
+                    cjk_count += 1
+            if len(text) > 0 and (cjk_count / len(text)) > 0.05:
+                logger.warning(
+                    f"Detected potential foreign language (CJK ratio > 5%): {text[:50]}..."
+                )
+                return False
+            return True
+
+        try:
+            # Simple prompt to check language
+            prompt = (
+                "You are a language detector. Determine if the following text is primarily in English. "
+                "Ignore code blocks or proper nouns. "
+                "Respond with exactly 'YES' if it is English, or 'NO' if it is another language (e.g. Spanish, Chinese, Japanese, etc.).\n\n"
+                f"Text: {text[:1000]}\n\n"  # Check first 1000 chars
+                "Response (YES/NO):"
+            )
+            response = llm.invoke(prompt)
+            content = (
+                response.content.strip().upper()
+                if hasattr(response, "content")
+                else str(response).strip().upper()
+            )
+
+            is_valid = "YES" in content
+            if not is_valid:
+                logger.warning(
+                    f"LLM detected non-English content: {content} - Text sample: {text[:50]}..."
+                )
+            return is_valid
+        except Exception as e:
+            logger.warning(f"Language detection failed: {e}. Assuming valid.")
+            return True
+
     def humanize_text(
         self,
         content: str,
@@ -99,9 +152,20 @@ class RephrasyService:
         words: bool = True,
         order_id: Optional[str] = None,
         timeout: int = 120,
+        llm: Optional["BaseChatModel"] = None,
+        max_retries: int = 3,
     ) -> Dict[str, Any]:
         """
         Call the Rephrasy Humanizer API with provided content.
+
+        Args:
+            content: Text to humanize
+            model: Model to use
+            words: Whether to preserve words
+            order_id: Optional tracking ID
+            timeout: Request timeout
+            llm: Optional LLM for language validation
+            max_retries: Number of retries on invalid language output
 
         Returns parsed JSON response.
         """
@@ -125,61 +189,102 @@ class RephrasyService:
             "words": True,
         }
 
-        self._log_request_response(request_id, payload, order_id=order_id)
+        last_error = None
 
-        try:
-            resp = requests.post(
-                self.config.base_url,
-                json=payload,
-                headers=headers,
-                timeout=timeout,
-            )
-            resp.raise_for_status()
-            response_data = resp.json()
-            self._log_request_response(
-                request_id, payload, response=response_data, order_id=order_id
-            )
-            return response_data
-        except requests.exceptions.HTTPError as e:  # type: ignore[assignment]
-            status = getattr(e.response, "status_code", 502)
-            response_text = getattr(e.response, "text", "Upstream error")
+        for attempt in range(max_retries):
+            current_request_id = f"{request_id}_{attempt}"
+            self._log_request_response(current_request_id, payload, order_id=order_id)
+
             try:
-                response_json = e.response.json() if e.response else None
-            except Exception:
-                response_json = None
+                resp = requests.post(
+                    self.config.base_url,
+                    json=payload,
+                    headers=headers,
+                    timeout=timeout,
+                )
+                resp.raise_for_status()
+                response_data = resp.json()
 
-            error_details = {
-                "status_code": status,
-                "response_text": response_text,
-                "response_json": response_json,
-                "headers": dict(e.response.headers) if e.response else None,
-            }
-            self._log_request_response(
-                request_id, payload, error=error_details, order_id=order_id
+                # Validate output language
+                output_text = response_data.get("output", "")
+                if output_text and not self._is_valid_language(output_text, llm):
+                    logger.warning(
+                        f"Attempt {attempt+1}/{max_retries}: Rephrasy returned invalid language. Retrying..."
+                    )
+                    self._log_request_response(
+                        current_request_id,
+                        payload,
+                        response=response_data,
+                        order_id=order_id,
+                        error={
+                            "type": "invalid_language",
+                            "message": "Detected non-English output",
+                        },
+                    )
+                    continue
+
+                self._log_request_response(
+                    current_request_id,
+                    payload,
+                    response=response_data,
+                    order_id=order_id,
+                )
+                return response_data
+
+            except requests.exceptions.HTTPError as e:  # type: ignore[assignment]
+                status = getattr(e.response, "status_code", 502)
+                response_text = getattr(e.response, "text", "Upstream error")
+                try:
+                    response_json = e.response.json() if e.response else None
+                except Exception:
+                    response_json = None
+
+                error_details = {
+                    "status_code": status,
+                    "response_text": response_text,
+                    "response_json": response_json,
+                    "headers": dict(e.response.headers) if e.response else None,
+                }
+                self._log_request_response(
+                    current_request_id, payload, error=error_details, order_id=order_id
+                )
+                logger.exception(
+                    "Rephrasy API HTTP error: %s - %s", status, response_text
+                )
+                last_error = HumanizerError(f"Rephrasy API error: {response_text}")
+
+            except requests.exceptions.RequestException as e:
+                error_details = {
+                    "exception_type": type(e).__name__,
+                    "exception_message": str(e),
+                    "request_details": "Failed to reach Rephrasy API",
+                }
+                self._log_request_response(
+                    current_request_id, payload, error=error_details
+                )
+                logger.exception("Rephrasy API request failed: %s", e)
+                last_error = HumanizerError("Failed to reach Rephrasy API")
+
+        # If we exhausted retries
+        if last_error:
+            raise last_error
+        else:
+            raise HumanizerError(
+                f"Failed to get valid English response after {max_retries} retries"
             )
-            logger.exception("Rephrasy API HTTP error: %s - %s", status, response_text)
-            raise HumanizerError(f"Rephrasy API error: {response_text}") from e
-        except requests.exceptions.RequestException as e:
-            error_details = {
-                "exception_type": type(e).__name__,
-                "exception_message": str(e),
-                "request_details": "Failed to reach Rephrasy API",
-            }
-            self._log_request_response(request_id, payload, error=error_details)
-            logger.exception("Rephrasy API request failed: %s", e)
-            raise HumanizerError("Failed to reach Rephrasy API") from e
 
     def humanize_text_or_fallback(
         self,
         text: str,
         order_id: Optional[str] = None,
+        llm: Optional["BaseChatModel"] = None,
     ) -> str:
         """
         Humanize text with fallback to original text on error.
         """
 
         try:
-            result = self.humanize_text(text, order_id=order_id)
+            result = self.humanize_text(text, order_id=order_id, llm=llm)
             output = result.get("output")
             if isinstance(output, str) and output.strip():
                 return output

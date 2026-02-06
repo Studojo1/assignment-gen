@@ -26,9 +26,15 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnableLambda
 
 from .assignment_content import SubsectionSpec, build_assignment_content_chain
-from .search_utils import build_legacy_search_query, extract_search_topic, generate_search_query_with_llm
+from .search_utils import (
+    build_legacy_search_query,
+    extract_search_topic,
+    generate_search_query_with_llm,
+)
 from models.assignment import AssignmentSpec
-from tools.common.doc import generate_formatted_document as generate_formatted_document_tool
+from tools.common.doc import (
+    generate_formatted_document as generate_formatted_document_tool,
+)
 from tools.common.graph import (
     generate_matplotlib_graph as generate_matplotlib_graph_tool,
     generate_content_aware_graph as generate_content_aware_graph_tool,
@@ -72,18 +78,24 @@ def build_assignment_pipeline(
     ) -> str:
         """
         Generate a smart, academic title for the assignment based on spec and content.
-        
+
         Args:
             spec: Assignment specification
             content_preview: Preview of generated content (first section or summary)
-            
+
         Returns:
             Generated title string
         """
         try:
-            title_prompt = ChatPromptTemplate.from_messages([
-                ("system", "You are an academic writing assistant. Generate a concise, professional title for an academic assignment. The title should be specific to the content, not generic."),
-                ("human", """Generate a title for this assignment based on the following information:
+            title_prompt = ChatPromptTemplate.from_messages(
+                [
+                    (
+                        "system",
+                        "You are an academic writing assistant. Generate a concise, professional title for an academic assignment. The title should be specific to the content, not generic.",
+                    ),
+                    (
+                        "human",
+                        """Generate a title for this assignment based on the following information:
 
 Assignment Type: {assignment_type}
 Course: {course_name}
@@ -92,21 +104,29 @@ Description: {description}
 Content Preview (first ~500 words):
 {content_preview}
 
-Generate a single, concise title (10-15 words maximum) that accurately reflects the assignment topic and content. Do not include quotation marks or any formatting. Return only the title text.""")
-            ])
-            
+Generate a single, concise title (10-15 words maximum) that accurately reflects the assignment topic and content. Do not include quotation marks or any formatting. Return only the title text.""",
+                    ),
+                ]
+            )
+
             title_chain = title_prompt | llm
-            response = await title_chain.ainvoke({
-                "assignment_type": spec.assignment_type or "Assignment",
-                "course_name": spec.course_name or "",
-                "description": spec.description or "",
-                "content_preview": content_preview[:500] if content_preview else ""
-            })
-            
-            title = response.content.strip() if hasattr(response, 'content') else str(response).strip()
+            response = await title_chain.ainvoke(
+                {
+                    "assignment_type": spec.assignment_type or "Assignment",
+                    "course_name": spec.course_name or "",
+                    "description": spec.description or "",
+                    "content_preview": content_preview[:500] if content_preview else "",
+                }
+            )
+
+            title = (
+                response.content.strip()
+                if hasattr(response, "content")
+                else str(response).strip()
+            )
             # Remove any quotes or formatting
-            title = title.strip('"\'')
-            
+            title = title.strip("\"'")
+
             if title and len(title) > 5:
                 logger.info(f"Generated assignment title: {title}")
                 return title
@@ -212,11 +232,20 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                     parsed_url = urlparse(url)
                     netloc = parsed_url.netloc.replace("www.", "")
                     parts = netloc.split(".")
-                    
+
                     # Smarter author extraction: ignore common subdomains
                     # e.g. support.google.com -> google, docs.python.org -> python
-                    ignore_subdomains = {"support", "help", "docs", "developer", "api", "learn", "en", "www"}
-                    
+                    ignore_subdomains = {
+                        "support",
+                        "help",
+                        "docs",
+                        "developer",
+                        "api",
+                        "learn",
+                        "en",
+                        "www",
+                    }
+
                     if len(parts) >= 2:
                         # If first part is in ignore list, take the second part
                         if parts[0].lower() in ignore_subdomains and len(parts) > 2:
@@ -225,7 +254,7 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                             website_name = parts[0]
                     else:
                         website_name = parts[0] if parts else "Unknown"
-                        
+
                     # Capitalize first letter and format nicely
                     website_name = (
                         website_name.capitalize() if website_name else "Unknown"
@@ -238,18 +267,24 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
 
                 # Try to extract year from snippet or content
                 import re
+
                 year = ""
                 # Look for 4-digit year in snippet (2000-2029)
                 year_match = re.search(r"\b(20[0-2][0-9])\b", snippet)
                 if year_match:
                     year = year_match.group(1)
-                
+
                 # Clean title (remove " | Website", " - Website", etc.)
                 clean_title = title
                 if website_name and website_name.lower() in title.lower():
                     # Remove suffix like " | Upwork" or " - Upwork"
-                    clean_title = re.sub(f"\\s*[|:-]\\s*{re.escape(website_name)}.*$", "", clean_title, flags=re.IGNORECASE)
-                
+                    clean_title = re.sub(
+                        f"\\s*[|:-]\\s*{re.escape(website_name)}.*$",
+                        "",
+                        clean_title,
+                        flags=re.IGNORECASE,
+                    )
+
                 # Check for duplicates before adding
                 is_duplicate = False
                 for existing in all_web_references:
@@ -261,7 +296,7 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                     if clean_title.lower() == existing["title"].lower():
                         is_duplicate = True
                         break
-                
+
                 if not is_duplicate:
                     # Store reference for document builder
                     all_web_references.append(
@@ -270,12 +305,13 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                             "url": url,
                             "snippet": snippet,
                             "content": content,
-                            "index": len(all_web_references) + 1, # Re-index based on actual list
+                            "index": len(all_web_references)
+                            + 1,  # Re-index based on actual list
                             "_index": len(all_web_references) + 1,
                             "website": website_domain,  # Full domain
                             "author": website_name,  # Use website name as author fallback
                             "year": year,
-                            "date": year, # Fallback for formatters expecting date
+                            "date": year,  # Fallback for formatters expecting date
                         }
                     )
 
@@ -290,10 +326,12 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
             )
             # Retry web search if it failed during input collection
             # This can happen if description wasn't fully populated or search failed transiently
-            if spec.description or (spec.uploaded_files and len(spec.uploaded_files) > 0):
+            if spec.description or (
+                spec.uploaded_files and len(spec.uploaded_files) > 0
+            ):
                 try:
                     web_results = []
-                    
+
                     # Build uploaded files context if available
                     uploaded_files_context = ""
                     if spec.uploaded_files and len(spec.uploaded_files) > 0:
@@ -312,13 +350,13 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                                 )
                         if file_parts:
                             uploaded_files_context = "\n".join(file_parts)
-                    
+
                     # Use LLM for search query generation
                     search_query = await generate_search_query_with_llm(
-                        llm, 
-                        spec.description or "", 
+                        llm,
+                        spec.description or "",
                         spec.course_name,
-                        uploaded_files_context if uploaded_files_context else None
+                        uploaded_files_context if uploaded_files_context else None,
                     )
                     if search_query:
                         logger.info(f"LLM generated retry search query: {search_query}")
@@ -342,18 +380,20 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                         try:
                             web_results = await asyncio.wait_for(
                                 search_and_fetch(search_query, max_results=5),
-                                timeout=30.0
+                                timeout=30.0,
                             )
                         except asyncio.TimeoutError:
                             logger.error(
                                 f"Web search retry timed out after 30 seconds for query: {search_query}"
                             )
-                            logger.warning("Continuing without web sources due to timeout.")
+                            logger.warning(
+                                "Continuing without web sources due to timeout."
+                            )
                             web_results = []
                         except Exception as timeout_error:
                             logger.error(
                                 f"Web search retry failed with error: {timeout_error}",
-                                exc_info=True
+                                exc_info=True,
                             )
                             logger.warning("Continuing without web sources.")
                             web_results = []
@@ -493,7 +533,7 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
             except Exception as content_error:
                 logger.error(
                     f"Failed to generate content for section {section_id}: {content_error}",
-                    exc_info=True
+                    exc_info=True,
                 )
                 # Create empty content dict to prevent crashes
                 json_content = {"main": ""}
@@ -527,30 +567,31 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                 # Determine if this section should have graphs
                 # Add graphs to sections that mention graphs/visualizations/samples/figures
                 section_title_lower = section_title.lower()
-                should_have_graphs = (
-                    generated_graphs
-                    and any(
-                        keyword in section_title_lower
-                        for keyword in [
-                            "graph",
-                            "visualization",
-                            "figure",
-                            "sample",
-                            "diagram",
-                            "chart",
-                            "plot",
-                            "mind map",
-                            "mindmap",
-                            "screenshot",
-                            "image",
-                        ]
-                    )
+                should_have_graphs = generated_graphs and any(
+                    keyword in section_title_lower
+                    for keyword in [
+                        "graph",
+                        "visualization",
+                        "figure",
+                        "sample",
+                        "diagram",
+                        "chart",
+                        "plot",
+                        "mind map",
+                        "mindmap",
+                        "screenshot",
+                        "image",
+                    ]
                 )
                 section_graphs = generated_graphs if should_have_graphs else []
                 if section_graphs:
-                    logger.info(f"Attaching {len(section_graphs)} graphs to section '{section_title}' (keyword match)")
+                    logger.info(
+                        f"Attaching {len(section_graphs)} graphs to section '{section_title}' (keyword match)"
+                    )
                     for g in section_graphs:
-                        logger.debug(f"  - Graph: {g.get('description', 'unknown')} at {g.get('path', 'unknown')}")
+                        logger.debug(
+                            f"  - Graph: {g.get('description', 'unknown')} at {g.get('path', 'unknown')}"
+                        )
                 all_sections_payload.append(
                     {
                         "section": section_id,
@@ -596,32 +637,33 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                     # Determine if this subsection should have graphs
                     # Add graphs to subsections that mention graphs/visualizations
                     sub_title_lower = sub_title.lower()
-                    should_have_graphs = (
-                        generated_graphs
-                        and any(
-                            keyword in sub_title_lower
-                            for keyword in [
-                                "graph",
-                                "visualization",
-                                "figure",
-                                "sample",
-                                "diagram",
-                                "chart",
-                                "plot",
-                                "plot",
-                                "truth table",
-                                "mind map",
-                                "mindmap",
-                                "screenshot",
-                                "image",
-                            ]
-                        )
+                    should_have_graphs = generated_graphs and any(
+                        keyword in sub_title_lower
+                        for keyword in [
+                            "graph",
+                            "visualization",
+                            "figure",
+                            "sample",
+                            "diagram",
+                            "chart",
+                            "plot",
+                            "plot",
+                            "truth table",
+                            "mind map",
+                            "mindmap",
+                            "screenshot",
+                            "image",
+                        ]
                     )
                     sub_graphs = generated_graphs if should_have_graphs else []
                     if sub_graphs:
-                        logger.info(f"Attaching {len(sub_graphs)} graphs to subsection '{sub_title}' (keyword match)")
+                        logger.info(
+                            f"Attaching {len(sub_graphs)} graphs to subsection '{sub_title}' (keyword match)"
+                        )
                         for g in sub_graphs:
-                            logger.debug(f"  - Graph: {g.get('description', 'unknown')} at {g.get('path', 'unknown')}")
+                            logger.debug(
+                                f"  - Graph: {g.get('description', 'unknown')} at {g.get('path', 'unknown')}"
+                            )
                     all_sections_payload.append(
                         {
                             "section": section_id,
@@ -643,44 +685,77 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
         # 2.5. Generate content-aware graphs AFTER content is generated
         # Check if graphs should be generated based on assignment spec
         should_generate_graphs = spec.allows_graphs or (
-            spec.description and any(keyword in spec.description.lower() for keyword in ["graph", "graphs", "chart", "visualization", "plot", "indicator", "mind map", "mindmap", "screenshot", "image", "figure"])
+            spec.description
+            and any(
+                keyword in spec.description.lower()
+                for keyword in [
+                    "graph",
+                    "graphs",
+                    "chart",
+                    "visualization",
+                    "plot",
+                    "indicator",
+                    "mind map",
+                    "mindmap",
+                    "screenshot",
+                    "image",
+                    "figure",
+                ]
+            )
         )
-        
+
         if should_generate_graphs:
-            logger.info("Generating content-aware graphs based on actual assignment content...")
+            logger.info(
+                "Generating content-aware graphs based on actual assignment content..."
+            )
             doc_output_dir = os.getenv("DOC_OUTPUT_DIR", "generated_docs")
             os.makedirs(doc_output_dir, exist_ok=True)
-            
+
             # Analyze each section/subsection content and generate relevant graphs
             for entry in all_sections_payload:
                 content = entry.get("content", "")
                 section_title = entry.get("title", "")
-                
+
                 if not content or len(content.strip()) < 100:
                     continue  # Skip sections with insufficient content
-                
+
                 # Analyze content to find relevant graphs
                 try:
                     # Pass web sources for validation if available
-                    web_sources_for_validation = all_web_references if spec.allow_web_search else None
-                    graph_specs = await analyze_content_for_graphs(content, max_graphs=1, web_sources=web_sources_for_validation, llm=llm)
-                    
+                    web_sources_for_validation = (
+                        all_web_references if spec.allow_web_search else None
+                    )
+                    graph_specs = await analyze_content_for_graphs(
+                        content,
+                        max_graphs=1,
+                        web_sources=web_sources_for_validation,
+                        llm=llm,
+                    )
+
                     if graph_specs:
                         spec_obj = graph_specs[0]
-                        logger.info(f"Analyzed section '{section_title}' and found relevant graph: {spec_obj.title}")
-                        
+                        logger.info(
+                            f"Analyzed section '{section_title}' and found relevant graph: {spec_obj.title}"
+                        )
+
                         # Generate the graph
                         graph_filename = f"graph_{section_title.replace(' ', '_')}_{int(time.time())}.png"
-                        graph_output_path = os.path.join(os.path.abspath(doc_output_dir), graph_filename)
-                        
+                        graph_output_path = os.path.join(
+                            os.path.abspath(doc_output_dir), graph_filename
+                        )
+
                         result = await generate_content_aware_graph_tool.coroutine(
                             content=content,
                             section_title=section_title,
                             output_filename=graph_output_path,
-                            web_sources=web_sources_for_validation
+                            web_sources=web_sources_for_validation,
                         )
-                        
-                        if result.success and result.image_path and os.path.exists(result.image_path):
+
+                        if (
+                            result.success
+                            and result.image_path
+                            and os.path.exists(result.image_path)
+                        ):
                             graph_path = os.path.abspath(result.image_path)
                             graph_info = {
                                 "path": graph_path,
@@ -688,43 +763,69 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                                 "section": entry.get("section"),
                                 "subsection": entry.get("subsection"),
                             }
-                            
+
                             # Add to this entry's graphs
                             if "graphs" not in entry:
                                 entry["graphs"] = []
                             entry["graphs"].append(graph_info)
                             generated_graphs.append(graph_info)
-                            
-                            logger.info(f"Generated content-aware graph for section '{section_title}': {graph_path}")
+
+                            logger.info(
+                                f"Generated content-aware graph for section '{section_title}': {graph_path}"
+                            )
                         else:
-                            logger.warning(f"Failed to generate content-aware graph for section '{section_title}': {result.error}")
+                            logger.warning(
+                                f"Failed to generate content-aware graph for section '{section_title}': {result.error}"
+                            )
                     else:
-                        logger.debug(f"No relevant graphs found for section '{section_title}'")
-                        
+                        logger.debug(
+                            f"No relevant graphs found for section '{section_title}'"
+                        )
+
                 except Exception as e:
-                    logger.error(f"Error generating content-aware graph for section '{section_title}': {e}", exc_info=True)
-            
+                    logger.error(
+                        f"Error generating content-aware graph for section '{section_title}': {e}",
+                        exc_info=True,
+                    )
+
             # If we still have no graphs and user requested graphs, generate at least one based on overall content
             if not generated_graphs and all_text_parts:
                 try:
-                    logger.info("No section-specific graphs generated, creating graph from overall content...")
-                    full_content_preview = "\n\n".join(all_text_parts[:3])  # Use first 3 sections
-                    
-                    web_sources_for_validation = all_web_references if spec.allow_web_search else None
-                    graph_specs = await analyze_content_for_graphs(full_content_preview, max_graphs=1, web_sources=web_sources_for_validation, llm=llm)
+                    logger.info(
+                        "No section-specific graphs generated, creating graph from overall content..."
+                    )
+                    full_content_preview = "\n\n".join(
+                        all_text_parts[:3]
+                    )  # Use first 3 sections
+
+                    web_sources_for_validation = (
+                        all_web_references if spec.allow_web_search else None
+                    )
+                    graph_specs = await analyze_content_for_graphs(
+                        full_content_preview,
+                        max_graphs=1,
+                        web_sources=web_sources_for_validation,
+                        llm=llm,
+                    )
                     if graph_specs:
                         spec_obj = graph_specs[0]
                         graph_filename = f"graph_overview_{int(time.time())}.png"
-                        graph_output_path = os.path.join(os.path.abspath(doc_output_dir), graph_filename)
-                        
+                        graph_output_path = os.path.join(
+                            os.path.abspath(doc_output_dir), graph_filename
+                        )
+
                         result = await generate_content_aware_graph_tool.coroutine(
                             content=full_content_preview,
                             section_title="Overview",
                             output_filename=graph_output_path,
-                            web_sources=web_sources_for_validation
+                            web_sources=web_sources_for_validation,
                         )
-                        
-                        if result.success and result.image_path and os.path.exists(result.image_path):
+
+                        if (
+                            result.success
+                            and result.image_path
+                            and os.path.exists(result.image_path)
+                        ):
                             graph_path = os.path.abspath(result.image_path)
                             graph_info = {
                                 "path": graph_path,
@@ -733,7 +834,7 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                                 "subsection": None,
                             }
                             generated_graphs.append(graph_info)
-                            
+
                             # Add to first section with substantial content
                             for entry in all_sections_payload:
                                 content = entry.get("content", "")
@@ -742,7 +843,7 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                                         entry["graphs"] = []
                                     entry["graphs"].append(graph_info)
                                     break
-                            
+
                             logger.info(f"Generated overview graph: {graph_path}")
                 except Exception as e:
                     logger.error(f"Error generating overview graph: {e}", exc_info=True)
@@ -752,16 +853,28 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
         if generated_graphs:
             graphs_attached = any(entry.get("graphs") for entry in all_sections_payload)
             if not graphs_attached and all_sections_payload:
-                logger.warning(f"Graphs were generated but not attached to any section. Using improved fallback attachment.")
-                logger.info(f"Generated {len(generated_graphs)} graphs: {[g.get('description', 'unknown') for g in generated_graphs]}")
-                
+                logger.warning(
+                    f"Graphs were generated but not attached to any section. Using improved fallback attachment."
+                )
+                logger.info(
+                    f"Generated {len(generated_graphs)} graphs: {[g.get('description', 'unknown') for g in generated_graphs]}"
+                )
+
                 # Strategy: Attach graphs to sections that make sense
                 # 1. Try to find sections with data/analysis/results keywords
                 preferred_keywords = [
-                    "data", "analysis", "results", "findings", "discussion", 
-                    "methodology", "method", "approach", "evaluation", "assessment"
+                    "data",
+                    "analysis",
+                    "results",
+                    "findings",
+                    "discussion",
+                    "methodology",
+                    "method",
+                    "approach",
+                    "evaluation",
+                    "assessment",
                 ]
-                
+
                 target_entries = []
                 for entry in all_sections_payload:
                     title_lower = entry.get("title", "").lower()
@@ -770,17 +883,25 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                     if any(keyword in title_lower for keyword in preferred_keywords):
                         if content and len(content.strip()) > 50:
                             target_entries.append(entry)
-                
+
                 # 2. If no preferred sections found, use sections with substantial content
                 if not target_entries:
                     for entry in all_sections_payload:
                         title_lower = entry.get("title", "").lower()
                         # Skip introduction/abstract/conclusion
-                        if not any(k in title_lower for k in ["introduction", "abstract", "conclusion", "reference"]):
+                        if not any(
+                            k in title_lower
+                            for k in [
+                                "introduction",
+                                "abstract",
+                                "conclusion",
+                                "reference",
+                            ]
+                        ):
                             content = entry.get("content", "")
                             if content and len(content.strip()) > 100:
                                 target_entries.append(entry)
-                
+
                 # 3. If still nothing, use first section with any content
                 if not target_entries:
                     for entry in all_sections_payload:
@@ -788,26 +909,34 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                         if content and len(content.strip()) > 10:
                             target_entries.append(entry)
                             break
-                
+
                 # 4. Last resort: use first section
                 if not target_entries:
-                    target_entries = [all_sections_payload[0]] if all_sections_payload else []
-                
+                    target_entries = (
+                        [all_sections_payload[0]] if all_sections_payload else []
+                    )
+
                 # Distribute graphs across target sections
                 if target_entries:
-                    graphs_per_section = max(1, len(generated_graphs) // len(target_entries))
+                    graphs_per_section = max(
+                        1, len(generated_graphs) // len(target_entries)
+                    )
                     graph_index = 0
                     for entry in target_entries:
-                        section_graphs = generated_graphs[graph_index:graph_index + graphs_per_section]
+                        section_graphs = generated_graphs[
+                            graph_index : graph_index + graphs_per_section
+                        ]
                         if section_graphs:
                             if "graphs" not in entry:
                                 entry["graphs"] = []
                             entry["graphs"].extend(section_graphs)
-                            logger.info(f"Attached {len(section_graphs)} graphs to section: {entry.get('title', 'unknown')}")
+                            logger.info(
+                                f"Attached {len(section_graphs)} graphs to section: {entry.get('title', 'unknown')}"
+                            )
                             graph_index += graphs_per_section
                             if graph_index >= len(generated_graphs):
                                 break
-                    
+
                     # Attach any remaining graphs to the first target section
                     if graph_index < len(generated_graphs):
                         remaining = generated_graphs[graph_index:]
@@ -815,7 +944,9 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                             target_entries[0]["graphs"] = []
                         if target_entries:
                             target_entries[0]["graphs"].extend(remaining)
-                            logger.info(f"Attached {len(remaining)} remaining graphs to first section: {target_entries[0].get('title', 'unknown')}")
+                            logger.info(
+                                f"Attached {len(remaining)} remaining graphs to first section: {target_entries[0].get('title', 'unknown')}"
+                            )
                 else:
                     logger.error("No sections available to attach graphs to!")
 
@@ -829,13 +960,15 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                 content = entry.get("content", "")
                 if content and content.strip():
                     humanized_content = rephrasy_service.humanize_text_or_fallback(
-                        content, order_id=spec.assignment_id
+                        content, order_id=spec.assignment_id, llm=llm
                     )
                     entry["content"] = humanized_content
                     humanized_parts.append(humanized_content)
                 else:
                     humanized_parts.append(content)
-            full_text = "\n\n".join(humanized_parts) if humanized_parts else raw_full_text
+            full_text = (
+                "\n\n".join(humanized_parts) if humanized_parts else raw_full_text
+            )
         else:
             full_text = raw_full_text
 
@@ -845,9 +978,9 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
         if all_text_parts:
             # Use first section or first 500 words as preview
             content_preview = all_text_parts[0][:500] if all_text_parts[0] else ""
-        
+
         generated_title = await _generate_assignment_title(spec, content_preview)
-        
+
         # 6. Generate DOCX with all sections.
         # `generate_formatted_document_tool` is a LangChain StructuredTool because of
         # the @tool decorator; we call its underlying function via `.func`.
@@ -859,10 +992,7 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                 format_style=spec.format_style,
             )
         except Exception as doc_error:
-            logger.error(
-                f"Failed to generate document: {doc_error}",
-                exc_info=True
-            )
+            logger.error(f"Failed to generate document: {doc_error}", exc_info=True)
             raise RuntimeError(
                 f"Document generation failed: {str(doc_error)}. "
                 "Please check the logs for more details."
@@ -876,8 +1006,7 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                 uniqueness = checker.check_uniqueness(full_text, corpus)
             except Exception as uniqueness_error:
                 logger.warning(
-                    f"Uniqueness check failed: {uniqueness_error}",
-                    exc_info=True
+                    f"Uniqueness check failed: {uniqueness_error}", exc_info=True
                 )
                 logger.info("Continuing without uniqueness check results.")
                 # Don't fail the entire generation if uniqueness check fails
