@@ -8,16 +8,12 @@ from langchain_core.language_models import BaseChatModel
 
 # Export utility chains
 from chains.utils import (
-    build_todo_extraction_chain,
-    build_force_completion_detection_chain,
     build_numerical_data_extraction_chain,
     build_file_summarization_chain,
 )
 
 __all__ = [
     "build_shared_llm",
-    "build_todo_extraction_chain",
-    "build_force_completion_detection_chain",
     "build_numerical_data_extraction_chain",
     "build_file_summarization_chain",
 ]

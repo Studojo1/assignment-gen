@@ -1,5 +1,5 @@
 """
-Project: Studojo Agents
+Project: Studojo Assignment Generator
 File: src/chains/assignment/assignment_pipeline.py
 Author: Rithul Kamesh
 Created: 17 November 2025

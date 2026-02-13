@@ -1,7 +1,7 @@
 """
-Project: Studojo Agents
+Project: Studojo Assignment Generator
 File: src/tools/__init__.py
-Description: Export all available tools for agent use.
+Description: Export all available tools for assignment generation.
 """
 
 # Import from submodules
