@@ -167,7 +167,13 @@ def build_assignment_input_collector_chain(
                     "- length (words OR pages - MANDATORY)\n"
                     "- format_style (MANDATORY)\n"
                     "- allow_web_search (true/false - ask only if not inferable)\n"
-                    "- allows_graphs (true/false - ask only if not inferable)\n\n"
+                    "- allows_graphs (true/false - MUST ASK USER TO CONFIRM before setting)\n\n"
+                    "CRITICAL: Graph handling rules:\n"
+                    "- If the assignment description mentions graphs/charts/visualizations/figures/plots, "
+                    "you MUST ask the user to confirm if they want graphs generated.\n"
+                    "- DO NOT automatically set allows_graphs=true just because keywords are present.\n"
+                    "- Ask: 'I noticed your assignment mentions [graph/chart/visualization]. Would you like me to include graphs in your assignment?'\n"
+                    "- Only set allows_graphs=true after the user explicitly confirms they want graphs.\n\n"
                     "OPTIONAL fields (do NOT require these to mark complete):\n"
                     "- course_name (nice to have but not required)\n"
                     "- level (can infer or leave unspecified)\n"
@@ -191,7 +197,9 @@ def build_assignment_input_collector_chain(
                     "11) RESOURCE AWARENESS: You will be provided with a 'resource_analysis_context'. "
                     "Use this to ask specific, intelligent questions based on the uploaded files and web sources. "
                     "Prioritize these questions over generic ones.\n\n"
-                    "Example:\n"
+                    "Example (CORRECT - asking about graphs):\n"
+                    '{{"assistant_message": "I noticed your assignment mentions graphs. Would you like me to include graphs in your assignment?", "assignment_spec_updates": {{"description": "Report on economic indicators"}}, "is_complete": false}}\n'
+                    "Example (INCORRECT - don't auto-set allows_graphs):\n"
                     '{{"assistant_message": "I will create graphs for Real GDP.", "assignment_spec_updates": {{"description": "Report on economic indicators", "allows_graphs": true}}, "is_complete": false}}'
                 ),
             ),

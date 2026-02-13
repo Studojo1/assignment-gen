@@ -510,8 +510,13 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                 f"Section {section_id}: Requesting content for keys: {expected_keys}"
             )
             logger.debug(f"Section {section_id}: Subsection specs: {subsections}")
+            # Also print to stdout for worker visibility
+            print(f"[pipeline] Processing Section {section_id}: '{section_title}' ({section_target_words} words)", flush=True)
+            if subsections:
+                print(f"[pipeline]   Subsections: {', '.join([s.get('title', s.get('key', '?')) for s in subsections])}", flush=True)
 
             # Generate content for this section.
+            print(f"[pipeline] Generating content for Section {section_id}...", flush=True)
             try:
                 json_content: Dict[str, str] = await content_chain.ainvoke(
                     {
@@ -557,6 +562,7 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                 logger.info(
                     f"Section {section_id}: All expected keys present in JSON response"
                 )
+                print(f"[pipeline] ✓ Section {section_id} content generated successfully", flush=True)
 
             # Extract main section content (if present).
             main_text = json_content.get("main", "")
@@ -683,26 +689,9 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                     )
 
         # 2.5. Generate content-aware graphs AFTER content is generated
-        # Check if graphs should be generated based on assignment spec
-        should_generate_graphs = spec.allows_graphs or (
-            spec.description
-            and any(
-                keyword in spec.description.lower()
-                for keyword in [
-                    "graph",
-                    "graphs",
-                    "chart",
-                    "visualization",
-                    "plot",
-                    "indicator",
-                    "mind map",
-                    "mindmap",
-                    "screenshot",
-                    "image",
-                    "figure",
-                ]
-            )
-        )
+        # Only generate graphs if user explicitly confirmed they want graphs
+        # (allows_graphs must be explicitly True, not inferred from keywords)
+        should_generate_graphs = spec.allows_graphs is True
 
         if should_generate_graphs:
             logger.info(
@@ -710,6 +699,10 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
             )
             doc_output_dir = os.getenv("DOC_OUTPUT_DIR", "generated_docs")
             os.makedirs(doc_output_dir, exist_ok=True)
+
+            # Track seen graphs to prevent duplicates (one graph per unique title+data combination)
+            # Key: (title, frozenset of data_points items) -> graph_info dict
+            seen_graphs: Dict[tuple, Dict[str, Any]] = {}
 
             # Analyze each section/subsection content and generate relevant graphs
             for entry in all_sections_payload:
@@ -738,45 +731,63 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                             f"Analyzed section '{section_title}' and found relevant graph: {spec_obj.title}"
                         )
 
-                        # Generate the graph
-                        graph_filename = f"graph_{section_title.replace(' ', '_')}_{int(time.time())}.png"
-                        graph_output_path = os.path.join(
-                            os.path.abspath(doc_output_dir), graph_filename
+                        # Create deduplication key: (title, hash of data_points)
+                        # Use frozenset to make data_points hashable for comparison
+                        data_points_items = frozenset(
+                            sorted(spec_obj.data_points.items())
                         )
+                        graph_key = (spec_obj.title, data_points_items)
 
-                        result = await generate_content_aware_graph_tool.coroutine(
-                            content=content,
-                            section_title=section_title,
-                            output_filename=graph_output_path,
-                            web_sources=web_sources_for_validation,
-                        )
-
-                        if (
-                            result.success
-                            and result.image_path
-                            and os.path.exists(result.image_path)
-                        ):
-                            graph_path = os.path.abspath(result.image_path)
-                            graph_info = {
-                                "path": graph_path,
-                                "description": spec_obj.title,
-                                "section": entry.get("section"),
-                                "subsection": entry.get("subsection"),
-                            }
-
-                            # Add to this entry's graphs
-                            if "graphs" not in entry:
-                                entry["graphs"] = []
-                            entry["graphs"].append(graph_info)
-                            generated_graphs.append(graph_info)
-
+                        # Check if we've already generated this graph
+                        if graph_key in seen_graphs:
+                            # Skip duplicate graph - each graph should appear exactly once
                             logger.info(
-                                f"Generated content-aware graph for section '{section_title}': {graph_path}"
+                                f"Skipping duplicate graph '{spec_obj.title}' with same data for section '{section_title}' (already generated)"
                             )
+                            continue
                         else:
-                            logger.warning(
-                                f"Failed to generate content-aware graph for section '{section_title}': {result.error}"
+                            # Generate new graph
+                            graph_filename = f"graph_{section_title.replace(' ', '_')}_{int(time.time())}.png"
+                            graph_output_path = os.path.join(
+                                os.path.abspath(doc_output_dir), graph_filename
                             )
+
+                            result = await generate_content_aware_graph_tool.coroutine(
+                                content=content,
+                                section_title=section_title,
+                                output_filename=graph_output_path,
+                                web_sources=web_sources_for_validation,
+                            )
+
+                            if (
+                                result.success
+                                and result.image_path
+                                and os.path.exists(result.image_path)
+                            ):
+                                graph_path = os.path.abspath(result.image_path)
+                                graph_info = {
+                                    "path": graph_path,
+                                    "description": spec_obj.title,
+                                    "section": entry.get("section"),
+                                    "subsection": entry.get("subsection"),
+                                }
+
+                                # Store in seen_graphs for deduplication
+                                seen_graphs[graph_key] = graph_info
+
+                                # Add to this entry's graphs
+                                if "graphs" not in entry:
+                                    entry["graphs"] = []
+                                entry["graphs"].append(graph_info)
+                                generated_graphs.append(graph_info)
+
+                                logger.info(
+                                    f"Generated content-aware graph for section '{section_title}': {graph_path}"
+                                )
+                            else:
+                                logger.warning(
+                                    f"Failed to generate content-aware graph for section '{section_title}': {result.error}"
+                                )
                     else:
                         logger.debug(
                             f"No relevant graphs found for section '{section_title}'"
@@ -809,42 +820,59 @@ Generate a single, concise title (10-15 words maximum) that accurately reflects 
                     )
                     if graph_specs:
                         spec_obj = graph_specs[0]
-                        graph_filename = f"graph_overview_{int(time.time())}.png"
-                        graph_output_path = os.path.join(
-                            os.path.abspath(doc_output_dir), graph_filename
+
+                        # Check for duplicates using same key format
+                        data_points_items = frozenset(
+                            sorted(spec_obj.data_points.items())
                         )
+                        graph_key = (spec_obj.title, data_points_items)
 
-                        result = await generate_content_aware_graph_tool.coroutine(
-                            content=full_content_preview,
-                            section_title="Overview",
-                            output_filename=graph_output_path,
-                            web_sources=web_sources_for_validation,
-                        )
+                        if graph_key in seen_graphs:
+                            # Skip duplicate graph - each graph should appear exactly once
+                            logger.info(
+                                f"Skipping duplicate graph '{spec_obj.title}' for overview (already generated)"
+                            )
+                        else:
+                            # Generate new graph
+                            graph_filename = f"graph_overview_{int(time.time())}.png"
+                            graph_output_path = os.path.join(
+                                os.path.abspath(doc_output_dir), graph_filename
+                            )
 
-                        if (
-                            result.success
-                            and result.image_path
-                            and os.path.exists(result.image_path)
-                        ):
-                            graph_path = os.path.abspath(result.image_path)
-                            graph_info = {
-                                "path": graph_path,
-                                "description": spec_obj.title,
-                                "section": None,
-                                "subsection": None,
-                            }
-                            generated_graphs.append(graph_info)
+                            result = await generate_content_aware_graph_tool.coroutine(
+                                content=full_content_preview,
+                                section_title="Overview",
+                                output_filename=graph_output_path,
+                                web_sources=web_sources_for_validation,
+                            )
 
-                            # Add to first section with substantial content
-                            for entry in all_sections_payload:
-                                content = entry.get("content", "")
-                                if content and len(content.strip()) > 100:
-                                    if "graphs" not in entry:
-                                        entry["graphs"] = []
-                                    entry["graphs"].append(graph_info)
-                                    break
+                            if (
+                                result.success
+                                and result.image_path
+                                and os.path.exists(result.image_path)
+                            ):
+                                graph_path = os.path.abspath(result.image_path)
+                                graph_info = {
+                                    "path": graph_path,
+                                    "description": spec_obj.title,
+                                    "section": None,
+                                    "subsection": None,
+                                }
 
-                            logger.info(f"Generated overview graph: {graph_path}")
+                                # Store in seen_graphs for deduplication
+                                seen_graphs[graph_key] = graph_info
+                                generated_graphs.append(graph_info)
+
+                                # Add to first section with substantial content
+                                for entry in all_sections_payload:
+                                    content = entry.get("content", "")
+                                    if content and len(content.strip()) > 100:
+                                        if "graphs" not in entry:
+                                            entry["graphs"] = []
+                                        entry["graphs"].append(graph_info)
+                                        break
+
+                                logger.info(f"Generated overview graph: {graph_path}")
                 except Exception as e:
                     logger.error(f"Error generating overview graph: {e}", exc_info=True)
 

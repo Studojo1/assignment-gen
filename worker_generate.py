@@ -8,7 +8,17 @@ import asyncio
 import json
 import os
 import sys
+import logging
 from pathlib import Path
+
+# Configure logging to output to stdout with timestamps
+logging.basicConfig(
+    level=logging.INFO,
+    format='[%(asctime)s] %(levelname)s %(name)s: %(message)s',
+    datefmt='%Y-%m-%d %H:%M:%S',
+    stream=sys.stdout,
+    force=True  # Override any existing config
+)
 
 # Add src to path
 src_path = Path(__file__).resolve().parent / "src"
@@ -76,6 +86,16 @@ async def generate_from_payload(payload_path: str, output_path: str):
     # Generate assignment
     print(f"[worker_generate] Building assignment pipeline...", flush=True)
     pipeline = build_assignment_pipeline(shared_llm)
+    
+    # Log outline sections for progress tracking
+    if outline and "sections" in outline:
+        num_sections = len(outline["sections"])
+        print(f"[worker_generate] Starting generation for {num_sections} sections", flush=True)
+        for i, section in enumerate(outline["sections"], 1):
+            section_id = section.get("id", "?")
+            section_title = section.get("title", "Untitled")
+            print(f"[worker_generate] Section {i}/{num_sections} (ID: {section_id}): {section_title}", flush=True)
+    
     print(f"[worker_generate] Running pipeline...", flush=True)
     result = await pipeline(
         spec,

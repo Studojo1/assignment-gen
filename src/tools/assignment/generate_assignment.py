@@ -64,6 +64,15 @@ def generate_assignment(
     """
     Generate a complete assignment document based on the user's assignment specification.
 
+    This is a high-level orchestrator tool that handles the entire assignment generation
+    pipeline in one call. For more control, agents can use the operation-level tools:
+    - generate_assignment_outline: Generate outline structure
+    - generate_section_content: Generate content for individual sections
+    - generate_section_graph: Generate graphs for specific sections
+    - humanize_section_content: Humanize section content
+    - check_content_uniqueness: Check content uniqueness
+    - build_assignment_document: Assemble sections into final document
+
     This tool will:
     1. Check if the assignment spec is ready (has all required information)
     2. If user_message is provided, it will try to update the spec first

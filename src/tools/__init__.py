@@ -9,6 +9,15 @@ from tools.assignment import (
     collect_assignment_input,
     generate_assignment,
     set_agent_llm,
+    # New operation-level tools
+    generate_section_content,
+    generate_section_graph,
+    humanize_section_content,
+    build_assignment_document,
+    check_content_uniqueness,
+    generate_assignment_outline,
+    get_assignment_spec,
+    update_section_content,
 )
 from tools.common import (
     generate_formatted_document,
@@ -21,10 +30,19 @@ from tools.common import (
 )
 
 __all__ = [
-    # Assignment tools
+    # Assignment tools (existing)
     "collect_assignment_input",
     "generate_assignment",
     "set_agent_llm",
+    # Assignment tools (new operation-level)
+    "generate_section_content",
+    "generate_section_graph",
+    "humanize_section_content",
+    "build_assignment_document",
+    "check_content_uniqueness",
+    "generate_assignment_outline",
+    "get_assignment_spec",
+    "update_section_content",
     # Document tools
     "generate_formatted_document",
     # File tools

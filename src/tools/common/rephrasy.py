@@ -209,7 +209,7 @@ class RephrasyService:
                 output_text = response_data.get("output", "")
                 if output_text and not self._is_valid_language(output_text, llm):
                     logger.warning(
-                        f"Attempt {attempt+1}/{max_retries}: Rephrasy returned invalid language. Retrying..."
+                        f"Attempt {attempt+1}/{max_retries}: Rephrasy returned invalid language. Retrying with original text..."
                     )
                     self._log_request_response(
                         current_request_id,
@@ -221,6 +221,8 @@ class RephrasyService:
                             "message": "Detected non-English output",
                         },
                     )
+                    # Ensure we retry with original content (payload already has it, but be explicit)
+                    payload["text"] = content
                     continue
 
                 self._log_request_response(
@@ -265,13 +267,18 @@ class RephrasyService:
                 logger.exception("Rephrasy API request failed: %s", e)
                 last_error = HumanizerError("Failed to reach Rephrasy API")
 
-        # If we exhausted retries
+        # If we exhausted retries, fallback to original text instead of raising error
+        logger.warning(
+            f"Rephrasy failed after {max_retries} retries. Falling back to original text."
+        )
         if last_error:
-            raise last_error
+            logger.warning(f"Last error was: {last_error}")
         else:
-            raise HumanizerError(
+            logger.warning(
                 f"Failed to get valid English response after {max_retries} retries"
             )
+        # Return original text as fallback
+        return {"output": content}
 
     def humanize_text_or_fallback(
         self,
